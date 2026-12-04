@@ -13,6 +13,12 @@ from tollappeal.pipeline import (
     AppealLanePipelineStaleReceiptError,
     AppealRouterPipeline,
 )
+from tollappeal.audit_case.service import (
+    AppealLaneAuditCaseError,
+    AppealLaneAuditInvalidOldListError,
+    AppealLaneAuditPrivacyError,
+    AppealLaneAuditReceiptNotFoundError,
+)
 
 TOL_ROUTES: Tuple[Dict[str, str], ...] = (
     {"method": "GET", "path": "/healthz", "summary": "服务健康检查与四维世代快照"},
@@ -33,7 +39,32 @@ TOL_ROUTES: Tuple[Dict[str, str], ...] = (
     {"method": "POST", "path": "/api/v1/breaker/reset", "summary": "重置保护熔断开关"},
     {"method": "GET", "path": "/api/v1/receipts/<receipt_id>", "summary": "核验历史回执是否仍与在线世代一致"},
     {"method": "POST", "path": "/api/v1/receipts/<receipt_id>/feedback", "summary": "提交绑定回执的业务反馈（陈旧回执返回 409）"},
+    {"method": "GET", "path": "/api/v1/receipts/<receipt_id>/ranking-evidence", "summary": "回读查询当时冻结的最小化排序证据"},
+    {"method": "POST", "path": "/api/v1/receipts/<receipt_id>/reconstruct", "summary": "按旧清单回放回执当时入榜/落选原因并生成稽核案卷"},
+    {"method": "POST", "path": "/api/v1/receipts/<receipt_id>/audit", "summary": "reconstruct 的别名（旧清单申诉稽核）"},
+    {"method": "POST", "path": "/api/v1/audit-cases", "summary": "提交司机旧清单申诉包并生成最小化稽核案卷"},
+    {"method": "POST", "path": "/api/v1/audits", "summary": "audit-cases 的别名（旧清单稽核回放）"},
+    {"method": "GET", "path": "/api/v1/audit-cases/<case_id>", "summary": "回读已持久化的稽核案卷报告"},
 )
+
+
+def _tol_audit_kwargs(body: Dict[str, Any]) -> Dict[str, Any]:
+    """从 HTTP 请求体提取旧清单稽核参数，兼容多种字段命名。"""
+    entries = body.get("entries") or body.get("listed_entries") or body.get("candidates")
+    lanes = body.get("lanes")
+    appeal_text = body.get("appeal_text") or body.get("appeal_statement") or body.get("driver_statement") or ""
+    query_context = body.get("query_context")
+    if not isinstance(query_context, dict):
+        query_context = body.get("query") if isinstance(body.get("query"), dict) else None
+    return {
+        "receipt_id": str(body.get("receipt_id", body.get("receipt", "")) or ""),
+        "old_list": body.get("old_list"),
+        "entries": entries if isinstance(entries, list) else None,
+        "lanes": lanes if isinstance(lanes, list) else None,
+        "appeal_text": str(appeal_text or ""),
+        "case_id": str(body.get("case_id", "") or ""),
+        "query_context": query_context,
+    }
 
 
 class AppealLaneHttpServer(ThreadingHTTPServer):
@@ -154,6 +185,31 @@ class AppealLaneRequestHandler(BaseHTTPRequestHandler):
             self._send_tol_json(HTTPStatus.OK, result)
             return
 
+        if route.startswith("/api/v1/audit-cases/"):
+            case_id = urllib.parse.unquote(route[len("/api/v1/audit-cases/"):])
+            if case_id and "/" not in case_id:
+                case_report = self._pipe.read_tol_audit_case(case_id)
+                if case_report is None:
+                    self._send_tol_json(
+                        HTTPStatus.NOT_FOUND,
+                        {"error": "TOL_AUDIT_CASE_NOT_FOUND", "case_id": case_id},
+                    )
+                else:
+                    self._send_tol_json(HTTPStatus.OK, case_report)
+                return
+
+        if route.startswith("/api/v1/receipts/") and route.endswith("/ranking-evidence"):
+            rid = urllib.parse.unquote(route[len("/api/v1/receipts/"):-len("/ranking-evidence")])
+            evidence = self._pipe.read_tol_ranking_evidence(rid)
+            if evidence is None:
+                self._send_tol_json(
+                    HTTPStatus.NOT_FOUND,
+                    {"error": "TOL_RANK_EVIDENCE_NOT_FOUND", "receipt_id": rid},
+                )
+            else:
+                self._send_tol_json(HTTPStatus.OK, {"receipt_id": rid, "ranking_evidence": evidence})
+            return
+
         if route.startswith("/api/v1/receipts/"):
             rid = urllib.parse.unquote(route[len("/api/v1/receipts/"):])
             if "/" not in rid and rid:
@@ -256,6 +312,22 @@ class AppealLaneRequestHandler(BaseHTTPRequestHandler):
                 self._send_tol_json(HTTPStatus.OK, res)
                 return
 
+            if route in ("/api/v1/audit-cases", "/api/v1/audits", "/api/v1/appeals/audit"):
+                res = self._pipe.reconstruct_tol_audit_case(**_tol_audit_kwargs(body))
+                self._send_tol_json(HTTPStatus.OK, res)
+                return
+
+            if route.startswith("/api/v1/receipts/") and (
+                route.endswith("/reconstruct") or route.endswith("/audit")
+            ):
+                suffix = "/reconstruct" if route.endswith("/reconstruct") else "/audit"
+                rid = urllib.parse.unquote(route[len("/api/v1/receipts/"):-len(suffix)])
+                audit_kwargs = _tol_audit_kwargs(body)
+                audit_kwargs["receipt_id"] = rid
+                res = self._pipe.reconstruct_tol_audit_case(**audit_kwargs)
+                self._send_tol_json(HTTPStatus.OK, res)
+                return
+
             if route.startswith("/api/v1/receipts/") and route.endswith("/feedback"):
                 rid = urllib.parse.unquote(route[len("/api/v1/receipts/"):-len("/feedback")])
                 res = self._pipe.submit_tol_feedback(
@@ -280,6 +352,12 @@ class AppealLaneRequestHandler(BaseHTTPRequestHandler):
                     "check": exc.tol_check.serialize_tol_check(),
                 },
             )
+        except AppealLaneAuditReceiptNotFoundError as exc:
+            self._send_tol_json(HTTPStatus.NOT_FOUND, {"error": str(exc), "audit_not_found": True})
+        except (AppealLaneAuditInvalidOldListError, AppealLaneAuditPrivacyError) as exc:
+            self._send_tol_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+        except AppealLaneAuditCaseError as exc:
+            self._send_tol_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except (ValueError, KeyError, TypeError) as exc:
             self._send_tol_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
 

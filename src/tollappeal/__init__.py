@@ -3,6 +3,8 @@
 from tollappeal.db_store import TollAuditLedger, resolve_tol_db_path
 from tollappeal.pipeline import AppealRouterPipeline
 from tollappeal.seed_loader import load_tol_baseline_seed, load_tol_dirty_bundle
+from tollappeal.audit_case.service import AppealLaneAuditCaseService
+from tollappeal.audit_replay import AppealLaneAuditReplayService
 
 PACKAGE_NAME = "tollappeal"
 SERVICE_TITLE = "高速绿通查验复核入口实验"
@@ -42,6 +44,8 @@ __all__ = [
     "ZONE_FIELD",
     "TollAuditLedger",
     "AppealRouterPipeline",
+    "AppealLaneAuditCaseService",
+    "AppealLaneAuditReplayService",
     "describe_tol_package",
     "load_tol_baseline_seed",
     "load_tol_dirty_bundle",

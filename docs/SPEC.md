@@ -21,6 +21,8 @@
 | `tol_restriction_rules` | 禁售/停权独立约束表（不随目录回滚覆盖） | `PRIMARY KEY (lane_id, tol_win_start)` |
 | `tol_telemetry_feed` | 双时点（采样/到达）遥测与实验观测流水 | 索引 `(lane_id, tol_sampled_at)` |
 | `tol_issued_receipts` | 已签发回执与四维世代摘要台账 | `PRIMARY KEY (tol_receipt_id)` |
+| `tol_rank_evidence` | 查询当时冻结的最小化排序证据（术语/全候选分值名次/遥测截止清单） | `PRIMARY KEY (tol_receipt_id)` |
+| `tol_audit_cases` | 旧清单申诉稽核案卷（最小化报告 + 旧清单结构 + 申诉原话指纹） | `PRIMARY KEY (tol_case_id)` |
 | `tol_runtime_state` | 授权凭据、Schema 版本与熔断开关状态 | `PRIMARY KEY (tol_state_key)` |
 
 ## 3. HTTP API 端点与状态码
@@ -36,6 +38,12 @@
 - `POST /api/v1/restrictions` / `POST /api/v1/grants` / `POST /api/v1/telemetry` → `200 OK`：分别推进 `restriction` / `telemetry` 世代。
 - `GET /api/v1/receipts/<receipt_id>` → `200 OK`（有效） / `409 Conflict`（世代已漂移） / `404 Not Found`。
 - `POST /api/v1/receipts/<receipt_id>/feedback` → `200 OK` / `409 Conflict`（陈旧回执拦截）。
+- `GET /api/v1/receipts/<receipt_id>/ranking-evidence` → `200 OK`：回读查询当时冻结的最小化排序证据（含全候选名次与分差分解、遥测截止排除清单）；无证据 → `404`。
+- `POST /api/v1/audit-cases`（别名 `POST /api/v1/audits`、`POST /api/v1/appeals/audit`）→ `200 OK`：提交旧清单申诉包（`receipt_id` + `entries|listed_entries|old_list` + 可选 `appeal_text`/`query_context`），执行回执验真、绑定目录快照回放与候选去向裁定，持久化并返回最小化稽核案卷；回执不存在 → `404`，载荷非法 → `400`。
+- `POST /api/v1/receipts/<receipt_id>/reconstruct` → `200 OK` / `404`：以路径回执编号执行同一稽核回放。
+- `GET /api/v1/audit-cases/<case_id>` → `200 OK` / `404`：回读已持久化稽核案卷。
+
+> 稽核语义约定：回执摘要（四维世代 + `item_ids` + outcome 的 sha256 前 24 位）与回执编号重算一致即**验真通过**；目录改版导致在线世代漂移只在 `receipt_verification.edition_drift_slots` 中标记，回放一律使用回执绑定的 `tol_catalog_snapshots` 世代。遥测依据严格按 `sampled_at <= 评估时刻 且 ingested_at(arrived_at) <= 评估时刻` 过滤，晚于查询时刻到达的耗时读数列入 `telemetry_basis.excluded_readings`。案卷与排序证据的任何字段都不包含原始查询全文与司机申诉原话；`appeal_text` 仅生成 `SHA256` 指纹并参与隐私扫描。
 
 ## 4. CLI 子命令约定
 
@@ -44,3 +52,4 @@
 - `python3 -m tollappeal route-appeal --query "..." [--at ...] [--zone ...]`：执行单次查询并输出结构化 JSON。
 - `python3 -m tollappeal demo-dirty`：一键演示脏查询退化、零结果轨迹与坏行隔离。
 - `python3 -m tollappeal stage / publish / restore / verify-receipt / feedback`：直接从终端验证目录发布、回滚与回执防漂移。
+- `python3 -m tollappeal audit-case --receipt-id <RID> [--list-file <旧清单包.json>] [--lane LANE[:RANK] ...] [--appeal-text ... | --appeal-file ...] [--case-id ...] [--export <案卷.json>]`（别名 `audit-appeal` / `reconstruct-evidence` / `audit` / `reconstruct`）：稽核司机旧清单申诉，输出验真、复现核对、逐候选处置（`included`/`ranked_out`/`recall_missed`/`policy_blocked`/`not_in_catalog`）、原名次分差与遥测截止清单；回执缺失时退出码 `2`。

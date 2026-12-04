@@ -19,6 +19,7 @@
 - **M5 `srm_telemetry`（SRM 失衡与错误率监测）**：按双时点统计各桶样本占比卡方偏离与异常归因率。
 - **M6 `experiment_router`（互斥哈希分流与熔断）**：执行确定性 salted-hash 互斥层分桶并在 SRM/错误越界时熔断切回对照。
 - **M7 `guardrail_ledger`（分流熔断审计台账）**：持久化分流与熔断回执，策略升版或熔断后拒绝陈旧凭据。
+- **M8 `audit_case`（旧清单申诉稽核回放）**：以既有回执摘要验真为锚，绑定回执当时的目录世代快照与查询时刻遥测截止点，把旧清单候选裁定为**入榜 / 排序落选 / 漏召回 / 政策拦截 / 世代缺目**，冻结含原名次与分差分解的最小化排序证据；证据只保留归一化货类术语，绝不写入司机申诉原话或车牌电话 PII，晚于查询时刻到达的耗时读数一律排除。
 
 ## 快速开始
 
@@ -30,6 +31,11 @@ PYTHONPATH=src python3 -m tollappeal status
 # 2. 执行常规查询与脏数据退化演示
 PYTHONPATH=src python3 -m tollappeal route-appeal --query "活鱼水车申诉 水产" --at "2026-12-02T10:00:00Z"
 PYTHONPATH=src python3 -m tollappeal demo-dirty
+
+# 2b. 司机持旧清单申诉：用回执验真并回放当时入榜/落选原因（输出最小化稽核案卷）
+PYTHONPATH=src python3 -m tollappeal audit-case --receipt-id "<GRD回执编号>" \
+  --list-file sample_data/audit_old_list.json --export /tmp/audit_case.json
+# 也可只传候选：--lane TOL-1102:1 --lane TOL-1101:2 --lane TOL-1105:3
 
 # 3. 启动 HTTP 服务（默认端口 18250）
 PYTHONPATH=src python3 -m tollappeal serve --host 0.0.0.0 --port 18250

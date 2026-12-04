@@ -14,6 +14,8 @@ from tollappeal.entry_recall.service import AppealLaneRecallService
 from tollappeal.srm_telemetry.service import AppealLaneTelemetryService
 from tollappeal.experiment_router.service import AppealLaneRankerService
 from tollappeal.guardrail_ledger.service import AppealLaneAuditService, AppealLaneStaleReceiptError
+from tollappeal.audit_case.service import AppealLaneAuditCaseService
+from tollappeal.guardrail_ledger.exp_receipt import tol_atomic_write_json
 
 
 class AppealRouterPipeline:
@@ -30,6 +32,7 @@ class AppealRouterPipeline:
         self.tol_telemetry = AppealLaneTelemetryService(conn)
         self.tol_ranker = AppealLaneRankerService(conn)
         self.tol_audit = AppealLaneAuditService(conn)
+        self.tol_audit_case = AppealLaneAuditCaseService(conn)
 
     def read_tol_status(self) -> Dict[str, Any]:
         """汇总数据库模式、表记录数、四维世代与熔断状态。"""
@@ -98,6 +101,21 @@ class AppealRouterPipeline:
                 at,
                 export_receipt_path,
             )
+            evidence = self.tol_audit_case.capture_ranking_evidence(
+                receipt=slip,
+                parsed=parsed,
+                visibility=visibility,
+                recall_res=recall_res,
+                bundle=bundle,
+                plan=plan,
+                items=items,
+                catalog_gen=cat_gen,
+                zone=zone,
+                subject_id=subject_id or "",
+                layer=layer or "",
+                limit=limit,
+                at=at,
+            )
             plan_data = plan.serialize_tol_plan()
             return {
                 "service": "tollappeal",
@@ -114,6 +132,7 @@ class AppealRouterPipeline:
                 "recall": recall_res.serialize_tol_recall(),
                 "telemetry": bundle.serialize_tol_bundle(),
                 "receipt": slip.serialize_tol_receipt(),
+                "ranking_evidence": evidence.serialize_tol_evidence(),
             }
 
     def upsert_tol_lexicon_rule(self, payload: Dict[str, Any], at: str) -> Dict[str, Any]:
@@ -186,6 +205,45 @@ class AppealRouterPipeline:
     def submit_tol_feedback(self, receipt_id: str, note: str, at: str) -> Dict[str, Any]:
         with self.tol_lock:
             return self.tol_audit.submit_tol_feedback(receipt_id, note, at)
+
+    def reconstruct_tol_audit_case(
+        self,
+        *,
+        receipt_id: str = "",
+        old_list: Any = None,
+        entries: Optional[Sequence[Dict[str, Any]]] = None,
+        lanes: Optional[Sequence[Dict[str, Any]]] = None,
+        appeal_text: str = "",
+        case_id: str = "",
+        query_context: Optional[Dict[str, Any]] = None,
+        export_path: Optional[Path] = None,
+    ) -> Dict[str, Any]:
+        """稽核旧清单申诉：验真回执、按绑定世代回放并产出最小化排序证据案卷。"""
+        with self.tol_lock:
+            report = self.tol_audit_case.reconstruct_case(
+                receipt_id=receipt_id,
+                old_list=old_list,
+                entries=entries,
+                lanes=lanes,
+                appeal_text=appeal_text,
+                case_id=case_id,
+                query_context=query_context,
+            )
+            payload = report.serialize_tol_case()
+            if export_path is not None:
+                tol_atomic_write_json(export_path, payload)
+            return payload
+
+    # 语义别名：稽核/回放入口的多种命名。
+    audit_tol_appeal = reconstruct_tol_audit_case
+
+    def read_tol_ranking_evidence(self, receipt_id: str) -> Optional[Dict[str, Any]]:
+        with self.tol_lock:
+            return self.tol_audit_case.load_ranking_evidence(receipt_id)
+
+    def read_tol_audit_case(self, case_id: str) -> Optional[Dict[str, Any]]:
+        with self.tol_lock:
+            return self.tol_audit_case.load_audit_case(case_id)
 
 
 AppealLanePipelineConflictError = AppealLaneCatalogConflictError

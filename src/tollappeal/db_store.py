@@ -115,8 +115,30 @@ def _build_tol_schema_statements() -> Tuple[str, ...]:
             tol_updated_at TEXT NOT NULL
         )
         """,
+        """
+        CREATE TABLE IF NOT EXISTS tol_rank_evidence (
+            tol_receipt_id TEXT PRIMARY KEY,
+            tol_captured_at TEXT NOT NULL,
+            tol_cutoff_at TEXT NOT NULL,
+            tol_evidence_json TEXT NOT NULL,
+            tol_evidence_digest TEXT NOT NULL,
+            tol_minimized INTEGER NOT NULL DEFAULT 1
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS tol_audit_cases (
+            tol_case_id TEXT PRIMARY KEY,
+            tol_receipt_id TEXT NOT NULL,
+            tol_created_at TEXT NOT NULL,
+            tol_old_list_json TEXT NOT NULL,
+            tol_report_json TEXT NOT NULL,
+            tol_report_digest TEXT NOT NULL,
+            tol_appeal_digest TEXT NOT NULL DEFAULT ''
+        )
+        """,
         "CREATE INDEX IF NOT EXISTS idx_tol_tel_item ON tol_telemetry_feed (lane_id, tol_sampled_at)",
         "CREATE INDEX IF NOT EXISTS idx_tol_rest_item ON tol_restriction_rules (lane_id, tol_is_blocked)",
+        "CREATE INDEX IF NOT EXISTS idx_tol_audit_case_receipt ON tol_audit_cases (tol_receipt_id)",
     )
 
 
@@ -161,6 +183,8 @@ class TollAuditLedger:
             "restrictions": "tol_restriction_rules",
             "telemetry_points": "tol_telemetry_feed",
             "receipts": "tol_issued_receipts",
+            "rank_evidence": "tol_rank_evidence",
+            "audit_cases": "tol_audit_cases",
         }
         counts: Dict[str, int] = {}
         for label, tbl_name in table_map.items():

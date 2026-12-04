@@ -1,0 +1,17 @@
+{
+  "case_id": "TOL-CASE-20261204-OLD-LIST-01",
+  "receipt_id": "",
+  "source_label": "driver_old_printed_list",
+  "appeal_text": "稽核同志您好，我是司机王建国，车牌沪BD12345，联系电话13800138000。2026年12月2日上午我驾驶活鱼运输车从华东主线经过绿通查验，当时终端打印给我的旧清单上只有 TOL-1102 和 TOL-1101 两个复核入口，我认为 TOL-1105 省界跨区直通入口也应当入榜，请帮忙核验当时到底是漏召回还是排序落选。",
+  "query_context": {
+    "zone": "华东主线",
+    "subject_id": "driver-8821",
+    "layer": "",
+    "limit": 5
+  },
+  "listed_entries": [
+    {"lane_id": "TOL-1102", "rank": 1, "claimed_title": "鲜活水产绿通查验复核 视频连线复核入口"},
+    {"lane_id": "TOL-1101", "rank": 2, "claimed_title": "鲜活水产绿通查验复核 拍照快审入口"},
+    {"lane_id": "TOL-1105", "rank": 3, "claimed_title": "鲜活水产绿通查验复核 省界跨区直通入口"}
+  ]
+}

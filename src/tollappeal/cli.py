@@ -17,6 +17,10 @@ from tollappeal.pipeline import (
     AppealLanePipelineStaleReceiptError,
     AppealRouterPipeline,
 )
+from tollappeal.audit_case.service import (
+    AppealLaneAuditCaseError,
+    AppealLaneAuditReceiptNotFoundError,
+)
 from tollappeal.seed_loader import load_tol_baseline_seed, load_tol_dirty_bundle
 
 
@@ -92,6 +96,39 @@ def build_tol_parser() -> argparse.ArgumentParser:
     p_fb.add_argument("--receipt-id", required=True, help="回执编号")
     p_fb.add_argument("--note", default="cli_confirmed", help="反馈备注")
     p_fb.add_argument("--at", default="2026-12-02T11:15:00Z", help="反馈时间戳")
+
+    def _add_audit_args(p_audit: argparse.ArgumentParser) -> None:
+        p_audit.add_argument("--receipt-id", default="", help="待稽核回执编号（也可写在清单文件中）")
+        p_audit.add_argument(
+            "--list-file",
+            default=None,
+            help="司机旧清单申诉包 JSON（含 entries/listed_entries、appeal_text、case_id 等）",
+        )
+        p_audit.add_argument(
+            "--lane",
+            action="append",
+            default=[],
+            help="旧清单候选，格式 LANE_ID 或 LANE_ID:CLAIMED_RANK（可多次传入）",
+        )
+        p_audit.add_argument("--case-id", default="", help="稽核案卷编号（缺省按回执与时间生成）")
+        p_audit.add_argument("--appeal-text", default="", help="司机申诉原话（仅用于隐私指纹扫描，不会写入证据）")
+        p_audit.add_argument("--appeal-file", default=None, help="司机申诉原话文本文件路径")
+        p_audit.add_argument("--export", default=None, help="将最小化稽核案卷原子导出为 JSON 文件")
+
+    for _audit_cmd in (
+        "audit-case",
+        "audit-appeal",
+        "appeal-audit",
+        "audit-receipt",
+        "reconstruct-evidence",
+        "audit",
+        "reconstruct",
+    ):
+        _p_audit = sub.add_parser(
+            _audit_cmd,
+            help="稽核司机旧清单申诉：验真回执并回放当时入榜/落选原因，产出最小化排序证据案卷",
+        )
+        _add_audit_args(_p_audit)
 
     return parser
 
@@ -216,8 +253,54 @@ def run_tol_cli(argv: Optional[Sequence[str]] = None) -> int:
             _print_tol_json(pipe.submit_tol_feedback(ns.receipt_id, ns.note, ns.at))
             return 0
 
+        if ns.command in (
+            "audit-case",
+            "audit-appeal",
+            "appeal-audit",
+            "audit-receipt",
+            "reconstruct-evidence",
+            "audit",
+            "reconstruct",
+        ):
+            list_payload: Optional[Any] = None
+            if ns.list_file:
+                list_payload = json.loads(Path(ns.list_file).read_text(encoding="utf-8"))
+            cli_lanes = []
+            for spec in ns.lane or []:
+                spec = str(spec).strip()
+                if not spec:
+                    continue
+                if ":" in spec:
+                    lane_id, claimed_rank = spec.split(":", 1)
+                    try:
+                        cli_lanes.append({"lane_id": lane_id.strip(), "claimed_rank": int(claimed_rank.strip())})
+                    except ValueError:
+                        cli_lanes.append({"lane_id": lane_id.strip()})
+                else:
+                    cli_lanes.append({"lane_id": spec})
+            appeal_text = ns.appeal_text or ""
+            if ns.appeal_file:
+                appeal_text = Path(ns.appeal_file).read_text(encoding="utf-8")
+            export_path = Path(ns.export) if ns.export else None
+            case_out = pipe.reconstruct_tol_audit_case(
+                receipt_id=ns.receipt_id or "",
+                old_list=list_payload,
+                lanes=cli_lanes or None,
+                appeal_text=appeal_text,
+                case_id=ns.case_id or "",
+                export_path=export_path,
+            )
+            _print_tol_json(case_out)
+            return 0
+
         return 2
-    except (AppealLanePipelineConflictError, AppealLanePipelineStaleReceiptError, ValueError) as exc:
+    except (
+        AppealLanePipelineConflictError,
+        AppealLanePipelineStaleReceiptError,
+        AppealLaneAuditReceiptNotFoundError,
+        AppealLaneAuditCaseError,
+        ValueError,
+    ) as exc:
         _print_tol_json({"error": str(exc)})
         return 2
     finally:
